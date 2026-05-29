@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Markdown 实时预览编辑器</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; height: 100vh; display: flex; flex-direction: column; }
+header { background: #1a1a2e; color: #e94560; padding: 12px 20px; font-size: 18px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+header span { font-size: 13px; color: #888; font-weight: 400; }
+.container { display: flex; flex: 1; overflow: hidden; }
+.pane { flex: 1; padding: 20px; overflow-y: auto; }
+.pane.left { background: #16213e; border-right: 1px solid #0f3460; }
+.pane.right { background: #f8f9fa; color: #212529; padding: 30px 40px; }
+textarea { width: 100%; height: 100%; background: transparent; border: none; color: #eaeaea; font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace; font-size: 14px; line-height: 1.7; resize: none; outline: none; }
+.pane.right h1 { font-size: 2em; border-bottom: 2px solid #e94560; padding-bottom: 8px; margin-bottom: 16px; }
+.pane.right h2 { font-size: 1.5em; border-bottom: 1px solid #ddd; padding-bottom: 6px; margin: 24px 0 12px; }
+.pane.right h3 { font-size: 1.25em; margin: 20px 0 8px; }
+.pane.right p { margin: 8px 0; line-height: 1.8; }
+.pane.right code { background: #f0f0f0; padding: 2px 6px; border-radius: 3px; font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 0.9em; }
+.pane.right pre { background: #1a1a2e; color: #eaeaea; padding: 16px; border-radius: 8px; overflow-x: auto; margin: 12px 0; }
+.pane.right pre code { background: transparent; padding: 0; color: inherit; }
+.pane.right blockquote { border-left: 4px solid #e94560; padding-left: 16px; color: #666; margin: 12px 0; }
+.pane.right table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+.pane.right th, .pane.right td { border: 1px solid #ddd; padding: 8px 12px; text-align: left; }
+.pane.right th { background: #e94560; color: #fff; }
+.pane.right a { color: #e94560; }
+.pane.right img { max-width: 100%; }
+.pane.right ul, .pane.right ol { padding-left: 24px; margin: 8px 0; }
+.pane.right li { line-height: 1.8; }
+.resizer { width: 4px; background: #0f3460; cursor: col-resize; transition: background 0.2s; }
+.resizer:hover { background: #e94560; }
+</style>
+</head>
+<body>
+
+<header>
+  Markdown 实时预览编辑器
+  <span>支持 GFM 语法 · 拖拽中间分隔条调整宽度</span>
+</header>
+
+<div class="container">
+  <div class="pane left" id="leftPane">
+    <textarea id="editor" placeholder="在这里写 Markdown..."></textarea>
+  </div>
+  <div class="resizer" id="resizer"></div>
+  <div class="pane right" id="preview"></div>
+</div>
+
+<script>
+// 内联 Markdown 解析器（无需 CDN，离线可用）
+(function() {
+  function esc(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function inl(s) {
+    s = esc(s);
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1">');
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
+    s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    return s;
+  }
+  function parse(md) {
+    var lines = md.split('\n');
+    var html = '';
+    var code = false, codeText = '';
+    var list = null;
+    var tbl = null;
+    function closeList() {
+      if (list) { html += '</' + list + '>'; list = null; }
+    }
+    function flushTbl() {
+      if (!tbl || tbl.length < 2) { tbl = null; return; }
+      html += '<table><thead><tr>';
+      tbl[0].forEach(function(c) { html += '<th>' + inl(c.trim()) + '</th>'; });
+      html += '</tr></thead><tbody>';
+      for (var i = 2; i < tbl.length; i++) {
+        html += '<tr>';
+        tbl[i].forEach(function(c) { html += '<td>' + inl(c.trim()) + '</td>'; });
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      tbl = null;
+    }
+    function splitTbl(line) {
+      return line.replace(/^\||\|$/g, '').split('|');
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (code) {
+        if (/^```/.test(line)) {
+          html += '<pre><code>' + esc(codeText.replace(/\n$/, '')) + '</code></pre>';
+          code = false; codeText = '';
+        } else {
+          codeText += line + '\n';
+        }
+        continue;
+      }
+      if (/^```/.test(line)) { closeList(); flushTbl(); code = true; continue; }
+      if (line.trim() === '') { closeList(); flushTbl(); continue; }
+      if (line.indexOf('|') !== -1) {
+        if (tbl) {
+          tbl.push(splitTbl(line));
+        } else if (/^\|.+\|$/.test(line)) {
+          closeList();
+          tbl = [splitTbl(line)];
+        }
+        if (tbl) continue;
+      }
+      flushTbl();
+      var m;
+      if ((m = line.match(/^### (.+)/))) { closeList(); html += '<h3>' + inl(m[1]) + '</h3>'; continue; }
+      if ((m = line.match(/^## (.+)/))) { closeList(); html += '<h2>' + inl(m[1]) + '</h2>'; continue; }
+      if ((m = line.match(/^# (.+)/))) { closeList(); html += '<h1>' + inl(m[1]) + '</h1>'; continue; }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) { closeList(); html += '<hr>'; continue; }
+      if ((m = line.match(/^> (.+)/))) { closeList(); html += '<blockquote><p>' + inl(m[1]) + '</p></blockquote>'; continue; }
+      if ((m = line.match(/^[-*+] (.+)/))) {
+        if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; }
+        html += '<li>' + inl(m[1]) + '</li>';
+        continue;
+      }
+      if ((m = line.match(/^\d+\. (.+)/))) {
+        if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; }
+        html += '<li>' + inl(m[1]) + '</li>';
+        continue;
+      }
+      closeList();
+      html += '<p>' + inl(line) + '</p>';
+    }
+    closeList();
+    flushTbl();
+    if (code) html += '<pre><code>' + esc(codeText) + '</code></pre>';
+    return html;
+  }
+  window.SimpleMD = { parse: parse };
+})();
+
+const editor = document.getElementById('editor');
+const preview = document.getElementById('preview');
+
+const defaultMd = `# 欢迎使用 Markdown 编辑器
+
+## 基本语法
+
+**粗体** *斜体* ~~删除线~~
+
+> 这是一段引用文字
+
+- 无序列表项 1
+- 无序列表项 2
+
+1. 有序列表项 1
+2. 有序列表项 2
+
+## 代码
+
+行内代码 \`console.log('hello')\`
+
+\`\`\`python
+def hello():
+    print("Hello, World!")
+\`\`\`
+
+## 链接和图片
+
+[点此访问 Google](https://www.google.com)
+
+## 表格
+
+| 姓名 | 年龄 | 城市 |
+|------|------|------|
+| 张三 | 25   | 北京 |
+| 李四 | 30   | 上海 |
+
+---
+
+在左侧编辑，右侧会实时渲染显示排版效果 🎉
+`;
+
+editor.value = defaultMd;
+preview.innerHTML = SimpleMD.parse(defaultMd);
+
+editor.addEventListener('input', () => {
+  preview.innerHTML = SimpleMD.parse(editor.value);
+});
+
+// 拖拽调整分栏宽度
+const resizer = document.getElementById('resizer');
+const leftPane = document.getElementById('leftPane');
+
+let isResizing = false;
+resizer.addEventListener('mousedown', (e) => {
+  isResizing = true;
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+});
+document.addEventListener('mousemove', (e) => {
+  if (!isResizing) return;
+  const container = document.querySelector('.container');
+  const pct = (e.clientX / container.offsetWidth) * 100;
+  if (pct > 15 && pct < 85) {
+    leftPane.style.flex = 'none';
+    leftPane.style.width = pct + '%';
+    preview.style.flex = '1';
+  }
+});
+document.addEventListener('mouseup', () => {
+  isResizing = false;
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+});
+</script>
+
+</body>
+</html>

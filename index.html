@@ -4,7 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>我的博客</title>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script src="posts.js"></script>
 <style>
 :root {
@@ -297,12 +296,100 @@ footer {
 </footer>
 
 <script>
+// 内联 Markdown 解析器（无需 CDN，离线可用）
+(function() {
+  function esc(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function inl(s) {
+    s = esc(s);
+    s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1">');
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\*(.+?)\*/g, '<em>$1</em>');
+    s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    return s;
+  }
+  function parse(md) {
+    var lines = md.split('\n');
+    var html = '';
+    var code = false, codeText = '';
+    var list = null;
+    var tbl = null;
+    function closeList() {
+      if (list) { html += '</' + list + '>'; list = null; }
+    }
+    function flushTbl() {
+      if (!tbl || tbl.length < 2) { tbl = null; return; }
+      html += '<table><thead><tr>';
+      tbl[0].forEach(function(c) { html += '<th>' + inl(c.trim()) + '</th>'; });
+      html += '</tr></thead><tbody>';
+      for (var i = 2; i < tbl.length; i++) {
+        html += '<tr>';
+        tbl[i].forEach(function(c) { html += '<td>' + inl(c.trim()) + '</td>'; });
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      tbl = null;
+    }
+    function splitTbl(line) {
+      return line.replace(/^\||\|$/g, '').split('|');
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (code) {
+        if (/^```/.test(line)) {
+          html += '<pre><code>' + esc(codeText.replace(/\n$/, '')) + '</code></pre>';
+          code = false; codeText = '';
+        } else {
+          codeText += line + '\n';
+        }
+        continue;
+      }
+      if (/^```/.test(line)) { closeList(); flushTbl(); code = true; continue; }
+      if (line.trim() === '') { closeList(); flushTbl(); continue; }
+      if (line.indexOf('|') !== -1) {
+        if (tbl) {
+          tbl.push(splitTbl(line));
+        } else if (/^\|.+\|$/.test(line)) {
+          closeList();
+          tbl = [splitTbl(line)];
+        }
+        if (tbl) continue;
+      }
+      flushTbl();
+      var m;
+      if ((m = line.match(/^### (.+)/))) { closeList(); html += '<h3>' + inl(m[1]) + '</h3>'; continue; }
+      if ((m = line.match(/^## (.+)/))) { closeList(); html += '<h2>' + inl(m[1]) + '</h2>'; continue; }
+      if ((m = line.match(/^# (.+)/))) { closeList(); html += '<h1>' + inl(m[1]) + '</h1>'; continue; }
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) { closeList(); html += '<hr>'; continue; }
+      if ((m = line.match(/^> (.+)/))) { closeList(); html += '<blockquote><p>' + inl(m[1]) + '</p></blockquote>'; continue; }
+      if ((m = line.match(/^[-*+] (.+)/))) {
+        if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; }
+        html += '<li>' + inl(m[1]) + '</li>';
+        continue;
+      }
+      if ((m = line.match(/^\d+\. (.+)/))) {
+        if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; }
+        html += '<li>' + inl(m[1]) + '</li>';
+        continue;
+      }
+      closeList();
+      html += '<p>' + inl(line) + '</p>';
+    }
+    closeList();
+    flushTbl();
+    if (code) html += '<pre><code>' + esc(codeText) + '</code></pre>';
+    return html;
+  }
+  window.SimpleMD = { parse: parse };
+})();
+
 const main = document.getElementById('main');
 const tagCloud = document.getElementById('tagCloud');
 const themeToggle = document.getElementById('themeToggle');
 let currentTag = null;
-
-marked.setOptions({ breaks: true, gfm: true });
 
 // 主题
 function initTheme() {
@@ -379,7 +466,7 @@ function showPost(slug) {
         <span>${post.tags.map(t => `<span class="tag">${t}</span>`).join(' ')}</span>
       </div>
     </div>
-    <div class="article-body">${marked.parse(post.content)}</div>
+    <div class="article-body">${SimpleMD.parse(post.content)}</div>
     <button class="back-btn" style="margin-top:24px" onclick="showHome()">← 返回首页</button>
   `;
   window.scrollTo(0, 0);
